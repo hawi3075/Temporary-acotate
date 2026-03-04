@@ -69,7 +69,7 @@ if (discussionCtrl && discussionCtrl.getQuestions) {
     console.error("❌ CRITICAL ERROR: Controller functions are undefined. Verify your exports!");
 }
 
-// 9. Start Server
+// 9. Start Server ttt
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
     console.log(`🚀 System Online: Port ${PORT}`);
