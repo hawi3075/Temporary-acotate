@@ -1,122 +1,76 @@
 const express = require('express');
 const cors = require('cors');
+const mongoose = require('mongoose');
 const dotenv = require('dotenv');
-const connectDB = require('./config/db');
-const { protect } = require('./middleware/authMiddleware');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
-// Load environment variables
+// 1. Initialize Environment
 dotenv.config();
-
-// Connect to Database
-connectDB();
-
 const app = express();
 
-/* ---------------- MIDDLEWARE ---------------- */
+// 2. Middleware
 app.use(cors());
 app.use(express.json());
-app.use('/uploads', express.static('uploads'));
+app.use(express.urlencoded({ extended: true }));
 
-/* ---------------- MODELS (For Inline Logic) ---------------- */
-const Question = require('./models/Question');
-const Answer = require('./models/Answer');
+// 3. Setup Uploads Folder
+const uploadDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir);
+}
+app.use('/uploads', express.static(uploadDir));
 
-/* ---------------- STANDARD ROUTES ---------------- */
-app.use('/api/auth', require('./routes/authRoutes'));
-app.use('/api/books', require('./routes/bookRoutes'));
-app.use('/api/admin', require('./routes/adminRoutes'));
-app.use('/api/discussion', require('./routes/discussionRoutes'));
+// --- STEP 4: REGISTER MODELS FIRST (CRITICAL ORDER) ---
+// This registers the "User" schema so .populate('user') doesn't fail
+require('./models/User'); 
+require('./models/Question');
+require('./models/Answer');
 
-// NEW: Added the Notes route for the Notebook feature
-app.use('/api/notes', require('./routes/noteRoutes'));
+// --- STEP 5: IMPORT CONTROLLER AFTER MODELS ---
+const discussionCtrl = require('./controllers/discussionController');
 
-/* ---------------- DISCUSSION LOGIC (Refactored for Security) ---------------- */
+// 6. Database Connection
+mongoose.connect(process.env.MONGO_URI)
+  .then(() => console.log("✅ MongoDB Atlas Connected Successfully"))
+  .catch((err) => console.error("❌ DB Connection Error:", err.message));
 
-/* Edit Question (Owner Only) */
-app.put("/api/discussion/edit-question/:id", protect, async (req, res) => {
-  try {
-    const { title, description } = req.body;
-
-    const question = await Question.findById(req.params.id);
-    if (!question) return res.status(404).json("Question not found");
-
-    // Check ownership using the ID from the JWT token (req.user.id)
-    if (question.user.toString() !== req.user.id)
-      return res.status(403).json("You can only edit your own question");
-
-    question.title = title || question.title;
-    question.description = description || question.description;
-
-    await question.save();
-    res.json({ message: "Question updated", question });
-
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+// 7. Multer Configuration
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, 'uploads/'),
+    filename: (req, file, cb) => cb(null, Date.now() + '-' + file.originalname)
 });
 
-/* Edit Answer (Owner Only) */
-app.put("/api/discussion/edit-answer/:id", protect, async (req, res) => {
-  try {
-    const { text } = req.body;
-
-    const answer = await Answer.findById(req.params.id);
-    if (!answer) return res.status(404).json("Answer not found");
-
-    if (answer.user.toString() !== req.user.id)
-      return res.status(403).json("You can only edit your own answer");
-
-    answer.text = text || answer.text;
-
-    await answer.save();
-    res.json({ message: "Answer updated", answer });
-
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+const upload = multer({ 
+    storage: storage,
+    limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
 });
 
-/* Delete Question (Owner Only) */
-app.delete("/api/discussion/delete-question/:id", protect, async (req, res) => {
-  try {
-    const question = await Question.findById(req.params.id);
+// --- STEP 8: INTEGRATED API ROUTES ---
+// We check if controller functions exist to prevent "TypeError: handler must be a function"
+if (discussionCtrl && discussionCtrl.getQuestions) {
+    
+    // --- QUESTIONS ---
+    app.get("/api/discussion/questions", discussionCtrl.getQuestions);
+    app.post("/api/discussion/ask", upload.single('file'), discussionCtrl.askQuestion);
+    app.put("/api/discussion/edit/:id", upload.single('file'), discussionCtrl.editQuestion);
+    app.delete("/api/discussion/delete/:id", discussionCtrl.deleteQuestion);
 
-    if (!question) return res.status(404).json("Question not found");
-    if (question.user.toString() !== req.user.id)
-      return res.status(403).json("You can only delete your own question");
+    // --- REACTIONS ---
+    app.post("/api/discussion/react/:id", discussionCtrl.reactToQuestion);
 
-    await question.deleteOne();
+    // --- ANSWERS ---
+    app.get("/api/discussion/answers/:id", discussionCtrl.getAnswers);
+    app.post("/api/discussion/answer/:id", upload.single('file'), discussionCtrl.answerQuestion);
+    app.post("/api/discussion/answers/like/:id", discussionCtrl.likeAnswer);
 
-    // Clean up: Delete all answers associated with this question
-    await Answer.deleteMany({ questionId: req.params.id });
+} else {
+    console.error("❌ CRITICAL ERROR: Controller functions are undefined. Verify your exports!");
+}
 
-    res.json({ message: "Question and its answers deleted" });
-
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
-});
-
-/* Delete Answer (Owner Only) */
-app.delete("/api/discussion/delete-answer/:id", protect, async (req, res) => {
-  try {
-    const answer = await Answer.findById(req.params.id);
-
-    if (!answer) return res.status(404).json("Answer not found");
-    if (answer.user.toString() !== req.user.id)
-      return res.status(403).json("You can only delete your own answer");
-
-    await answer.deleteOne();
-    res.json({ message: "Answer deleted" });
-
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
-});
-
-/* ---------------- SERVER ---------------- */
+// 9. Start Server
 const PORT = process.env.PORT || 5000;
-
-app.listen(PORT, () =>
-  console.log(`🚀 System Online: Port ${PORT}`)
-);
+app.listen(PORT, () => {
+    console.log(`🚀 System Online: Port ${PORT}`);
+});

@@ -5,7 +5,17 @@ const Book = require('../models/Book');
 const Borrow = require('../models/Borrow');
 const upload = require('../middleware/uploadMiddleware');
 
-// 1. ADD NEW BOOK (Librarian Only)
+// 1. GET ALL BOOKS (Fetch for the Library Page)
+router.get('/', async (req, res) => {
+    try {
+        const books = await Book.find({});
+        res.json(books);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 2. ADD NEW BOOK (Librarian Only)
 router.post('/add', protect, upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'pdf', maxCount: 1 }
@@ -13,8 +23,6 @@ router.post('/add', protect, upload.fields([
     try {
         const { title, author, category, description } = req.body;
 
-        // Safety check: if req.files exists, use the path; otherwise, set to null
-        // This prevents the "Cannot read properties of undefined" error
         const coverImage = (req.files && req.files['cover']) ? req.files['cover'][0].path : null;
         const pdfUrl = (req.files && req.files['pdf']) ? req.files['pdf'][0].path : null;
 
@@ -35,14 +43,14 @@ router.post('/add', protect, upload.fields([
     }
 });
 
-// 2. SEARCH BOOKS (Public/Student)
+// 3. SEARCH/FILTER BOOKS
 router.get('/search', async (req, res) => {
     try {
         const { query, category } = req.query;
         let filter = {};
         
         if (query) filter.title = { $regex: query, $options: 'i' };
-        if (category) filter.category = category;
+        if (category && category !== "All") filter.category = category;
 
         const books = await Book.find(filter);
         res.json(books);
@@ -51,7 +59,7 @@ router.get('/search', async (req, res) => {
     }
 });
 
-// 3. BORROW REQUEST (Student)
+// 4. BORROW REQUEST
 router.post('/borrow', protect, async (req, res) => {
     try {
         const { bookId } = req.body;
@@ -59,19 +67,18 @@ router.post('/borrow', protect, async (req, res) => {
 
         if (!book) return res.status(404).json({ message: "Book not found" });
         
-        // Validation to ensure book is not already out
         if (!book.isAvailable) {
-            return res.status(400).json({ message: "Book is currently borrowed by someone else" });
+            return res.status(400).json({ message: "Book is currently unavailable" });
         }
 
         const newBorrow = new Borrow({
             user: req.user.id,
             book: bookId,
-            status: 'pending' // Admin/Librarian will approve this later
+            status: 'pending'
         });
 
         await newBorrow.save();
-        res.status(201).json({ message: "Borrow request sent to Admin", borrow: newBorrow });
+        res.status(201).json({ message: "Borrow request sent", borrow: newBorrow });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

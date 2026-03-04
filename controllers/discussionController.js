@@ -1,138 +1,117 @@
 const Question = require("../models/Question");
 const Answer = require("../models/Answer");
+const fs = require('fs');
+const path = require('path');
 
-/* ------------------- ASK QUESTION ------------------- */
-exports.askQuestion = async (req, res) => {
-  try {
-    const question = await Question.create({
-      user: req.user.fullName || req.user.id, // use logged-in user's fullName
-      title: req.body.title,
-      description: req.body.description,
-      file: req.file ? req.file.filename : null
-    });
-    res.json(question);
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+const getFileType = (file) => {
+    if (!file) return null;
+    const mimetype = file.mimetype;
+    if (mimetype.includes('pdf')) return 'pdf';
+    if (mimetype.includes('video')) return 'video';
+    if (mimetype.includes('image')) return 'image';
+    return 'other';
 };
 
-/* ------------------- GET ALL QUESTIONS ------------------- */
+// --- GET ALL QUESTIONS ---
 exports.getQuestions = async (req, res) => {
-  try {
-    const questions = await Question.find().sort({ createdAt: -1 });
-    res.json(questions);
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+    try {
+        const questions = await Question.find()
+            .populate('user', 'fullName avatar')
+            .sort({ createdAt: 1 });
+        res.json(questions);
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
-/* ------------------- ANSWER QUESTION ------------------- */
-exports.answerQuestion = async (req, res) => {
-  try {
-    const answer = await Answer.create({
-      questionId: req.params.id,
-      user: req.user.fullName || req.user.id, // use logged-in user's fullName
-      text: req.body.text,
-      file: req.file ? req.file.filename : null,
-      likes: 0
-    });
-    res.json(answer);
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+// --- POST NEW QUESTION ---
+exports.askQuestion = async (req, res) => {
+    try {
+        const userId = req.user?.id || req.body.user;
+        if (!userId || userId === "undefined") {
+            return res.status(400).json({ message: "User ID is required to post." });
+        }
+
+        const question = await Question.create({
+            user: userId,
+            description: req.body.description || " ", 
+            file: req.file ? req.file.filename : null,
+            fileType: getFileType(req.file),
+            fileName: req.file ? req.file.originalname : null
+        });
+
+        const populated = await Question.findById(question._id).populate('user', 'fullName avatar');
+        res.status(201).json(populated);
+    } catch (err) { 
+        console.error("Upload Error:", err);
+        res.status(500).json({ message: err.message }); 
+    }
 };
 
-/* ------------------- GET ANSWERS ------------------- */
-exports.getAnswers = async (req, res) => {
-  try {
-    const answers = await Answer.find({ questionId: req.params.id }).sort({ createdAt: -1 });
-    res.json(answers);
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+// --- REACTIONS ---
+exports.reactToQuestion = async (req, res) => {
+    try {
+        const { emoji } = req.body;
+        const userId = req.user?.id || req.body.user;
+        const question = await Question.findById(req.params.id);
+        
+        if (!question) return res.status(404).json({ message: "Post not found" });
+
+        const existingIndex = question.reactions.findIndex(r => r.emoji === emoji && r.user.toString() === userId);
+        if (existingIndex > -1) {
+            question.reactions.splice(existingIndex, 1);
+        } else {
+            question.reactions.push({ emoji, user: userId });
+        }
+
+        await question.save();
+        res.json(await question.populate('user', 'fullName avatar'));
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
-/* ------------------- LIKE ANSWER ------------------- */
-exports.likeAnswer = async (req, res) => {
-  try {
-    const answer = await Answer.findById(req.params.id);
-    if (!answer) return res.status(404).json("Answer not found");
-
-    answer.likes++;
-    await answer.save();
-    res.json(answer);
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
-};
-
-/* ------------------- EDIT QUESTION (OWNER ONLY) ------------------- */
+// --- EDIT & DELETE ---
 exports.editQuestion = async (req, res) => {
-  try {
-    const question = await Question.findById(req.params.id);
-    if (!question) return res.status(404).json("Question not found");
-
-    if (question.user !== req.user.fullName) // owner check
-      return res.status(403).json("You can only edit your own question");
-
-    question.title = req.body.title || question.title;
-    question.description = req.body.description || question.description;
-
-    await question.save();
-    res.json({ message: "Question updated", question });
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+    try {
+        const updateData = { description: req.body.description };
+        if (req.file) {
+            updateData.file = req.file.filename;
+            updateData.fileName = req.file.originalname;
+            updateData.fileType = getFileType(req.file);
+        }
+        const updated = await Question.findByIdAndUpdate(req.params.id, updateData, { new: true }).populate('user', 'fullName avatar');
+        res.json(updated);
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
-/* ------------------- DELETE QUESTION (OWNER ONLY) ------------------- */
 exports.deleteQuestion = async (req, res) => {
-  try {
-    const question = await Question.findById(req.params.id);
-    if (!question) return res.status(404).json("Question not found");
-
-    if (question.user !== req.user.fullName) // owner check
-      return res.status(403).json("You can only delete your own question");
-
-    await Answer.deleteMany({ questionId: question._id }); // delete related answers
-    await question.deleteOne();
-
-    res.json({ message: "Question and its answers deleted" });
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+    try {
+        await Question.findByIdAndDelete(req.params.id);
+        res.json({ message: "Deleted successfully" });
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
-/* ------------------- EDIT ANSWER (OWNER ONLY) ------------------- */
-exports.editAnswer = async (req, res) => {
-  try {
-    const answer = await Answer.findById(req.params.id);
-    if (!answer) return res.status(404).json("Answer not found");
-
-    if (answer.user !== req.user.fullName) // owner check
-      return res.status(403).json("You can only edit your own answer");
-
-    answer.text = req.body.text || answer.text;
-
-    await answer.save();
-    res.json({ message: "Answer updated", answer });
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+// --- ANSWERS / REPLIES ---
+exports.getAnswers = async (req, res) => {
+    try {
+        const answers = await Answer.find({ questionId: req.params.id }).populate('user', 'fullName avatar');
+        res.json(answers);
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };
 
-/* ------------------- DELETE ANSWER (OWNER ONLY) ------------------- */
-exports.deleteAnswer = async (req, res) => {
-  try {
-    const answer = await Answer.findById(req.params.id);
-    if (!answer) return res.status(404).json("Answer not found");
+exports.answerQuestion = async (req, res) => {
+    try {
+        const userId = req.user?.id || req.body.user;
+        const answer = await Answer.create({
+            questionId: req.params.id,
+            user: userId,
+            text: req.body.text,
+            file: req.file ? req.file.filename : null
+        });
+        res.status(201).json(await answer.populate('user', 'fullName avatar'));
+    } catch (err) { res.status(500).json({ message: err.message }); }
+};
 
-    if (answer.user !== req.user.fullName) // owner check
-      return res.status(403).json("You can only delete your own answer");
-
-    await answer.deleteOne();
-    res.json({ message: "Answer deleted" });
-  } catch (err) {
-    res.status(500).json(err.message);
-  }
+exports.likeAnswer = async (req, res) => {
+    try {
+        const answer = await Answer.findByIdAndUpdate(req.params.id, { $inc: { likes: 1 } }, { new: true });
+        res.json(answer);
+    } catch (err) { res.status(500).json({ message: err.message }); }
 };

@@ -1,10 +1,31 @@
 const mongoose = require('mongoose');
 
 const UserSchema = new mongoose.Schema({
-  fullName: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
-  role: { type: String, enum: ['student', 'librarian'], default: 'student' },
+  fullName: { 
+    type: String, 
+    required: true 
+  },
+  email: { 
+    type: String, 
+    required: true, 
+    unique: true 
+  },
+  password: { 
+    type: String, 
+    required: true 
+  },
+  
+  // MATCHES FRONTEND: Essential for registration and login via phone
+  phone: { 
+    type: String, 
+    required: true 
+  },
+
+  role: { 
+    type: String, 
+    enum: ['student', 'librarian'], 
+    default: 'student' 
+  },
   
   // --- NEW FIELDS FOR PROFILE UPDATES ---
   bio: { 
@@ -13,14 +34,21 @@ const UserSchema = new mongoose.Schema({
   },
   avatar: { 
     type: String, 
-    default: "" // This will store the URL of the profile picture
+    default: "" // Stores the URL of the profile picture
   },
   // --------------------------------------
 
-  wallet: { type: Number, default: 0 },
-  status: { type: String, enum: ['Active', 'Blocked'], default: 'Active' }
+  wallet: { 
+    type: Number, 
+    default: 0 
+  },
+  status: { 
+    type: String, 
+    enum: ['Active', 'Blocked'], 
+    default: 'Active' 
+  }
 }, { 
-  timestamps: true // Automatically adds createdAt and updatedAt fields
+  timestamps: true // Adds createdAt and updatedAt automatically
 });
 
-module.exports = mongoose.model('User', UserSchema);
+module.exports = mongoose.model('User', UserSchema);5

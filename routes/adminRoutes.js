@@ -7,7 +7,7 @@ const adminController = require('../controllers/adminController');
 
 // Define Routes - All prefixed with /api/admin
 router.get('/stats', protect, librarianOnly, adminController.getAdminStats);
-router.get('/students', protect, librarianOnly, adminController.getAllStudents);
+router.get('/stude nts', protect, librarianOnly, adminController.getAllStudents);
 router.delete('/student/:id', protect, librarianOnly, adminController.deleteUser);
 
 // Book Management
